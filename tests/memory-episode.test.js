@@ -344,17 +344,21 @@ test('episode 落卡：模型没给证据的性格标签不拿整段用户消息
   }
 });
 
-// GPT 审查复现：卡上已有「喜欢茶」，本段只聊天气，模型返回一条没有证据的「喜欢咖啡」，
+// GPT 审查复现：已有「喜欢茶」，本段只聊天气，模型返回一条没有证据的「喜欢咖啡」，
 // 同 subject+key 写入就把旧事实顶掉了。
 test('episode 落卡：没有本人证据的事实不写入，也不会覆盖已有事实', async () => {
+  const record = require('../src/memory/record');
+  const recordStore = require('../src/memory/recordStore');
   const { store, dir } = tempStore();
   const key = 'wechat:u:a';
   try {
     store.appendMessage(key, { role: 'user', name: '小海', uid: 'u1', text: '今天天气很好', ts: Date.now() - 60000 });
     const chat = store.chatStore.chats.get(key);
-    const card = store.chatStore.ensurePerson(chat, 'u1', '小海');
-    personCard.addPreference(card, { text: '喜欢茶', subject: 'self', key: 'preference:drink', confidence: 0.9, source: 'msg_0' }, { chatId: chat.chatId });
-    store.chatStore.saveCard(chat, card);
+    store.chatStore.ensurePerson(chat, 'u1', '小海');
+    // 4.3 起长期事实只存在 subjects 记录里
+    const [tea] = record.mergeFacts([], [{ subject: 'self', key: 'preference:drink', text: '喜欢茶', confidence: 0.9, kind: 'preference' }],
+      { uid: 'u1', scope: `chat:${chat.hash}`, source: { chatId: chat.chatId, messageIds: ['msg_0'] }, now: Date.now() - 120000 });
+    recordStore.writeSubjects(store.memoryDir, 'u1', [tea]);
     const llm = {
       isMock: false,
       async complete() {
@@ -364,7 +368,9 @@ test('episode 落卡：没有本人证据的事实不写入，也不会覆盖已
     await store.closeEpisode(key, { llm, now: Date.now() });
     const after = personCard.activePreferences(store.chatStore.getCard(chat, 'u1'));
     assert.deepEqual(after.map((p) => p.text), ['喜欢茶']);
-    assert.equal(after[0].source, 'msg_0');
+    const subjects = recordStore.readSubjects(store.memoryDir, 'u1');
+    assert.equal(subjects.some((r) => r.text === '喜欢咖啡'), false, '无证据的事实连归档记录都不该留下');
+    assert.equal(subjects.find((r) => r.id === tea.id).state, 'active');
   } finally {
     store.close();
     cleanup(dir);
@@ -404,9 +410,6 @@ test('episode 抽取：同一条证据写两遍不能凑够性格门槛', async 
     llm,
   });
   assert.deepEqual(out.traits, []);
-  // 写卡入口也要守住：别的调用方直接 addTrait 时同样不能靠重复证据过门槛
-  const card = personCard.newCard({ chatId: 'wechat:u:x', uid: 'u1' });
-  assert.equal(personCard.addTrait(card, { text: '说话很直接', confidence: 0.8, evidence: ['m1', 'm1'] }, { chatId: 'wechat:u:x' }), null);
 });
 
 test('episode 落卡：模型替换会关闭旧偏好，并保留当前否定状态', async () => {
