@@ -58,7 +58,7 @@ The optional mobile console is installed under `手机远程控制`. Follow its 
 | Moments | Reads the selected account's local cache; manual like, comment, and copy-draft |
 | Diary | Writes at most one Markdown entry per day to `data/diary/YYYY/MM-DD.md` |
 | Voice | Transcribes incoming voice (DeepSeek ASR or Alibaba Cloud); optional voice replies through BreezeBlue, MiniMax, or SiliconFlow |
-| Search | Optional DeepSeek/Zhihu search APIs with automatic local Bing/360 fallback; hot lists and link extraction |
+| Search | Native web search on official `deepseek-flash`; other models use optional DeepSeek/Zhihu search APIs with automatic local Bing/360 fallback; hot lists and link extraction |
 | Group admin | Mute/unmute, switch model, change tone, clear memory, and low-battery good-night |
 | Diagnostics | Built-in logs, account checks, UIA self-test, and update checks |
 
@@ -88,9 +88,12 @@ The full field list is in [`docs/设置说明.md`](docs/设置说明.md). Owner 
 
 ## Documentation
 
+Current documentation is listed below. Superseded 4.0 plans and audit snapshots have been removed; use Git history for historical source and [CHANGELOG](docs/CHANGELOG.md) for release history.
+
 | Document | Contents |
 | --- | --- |
 | [`docs/设置说明.md`](docs/设置说明.md) | All configuration fields and admin commands |
+| [`docs/人设打包与分享.md`](docs/人设打包与分享.md) | Persona settings, prompts, and data-only sharing |
 | [`docs/接入微信.md`](docs/接入微信.md) | WeChat bridge, UIA elevation, multi-account notes |
 | [`docs/日记功能.md`](docs/日记功能.md) | Diary behavior and troubleshooting |
 | [`docs/朋友圈实现.md`](docs/朋友圈实现.md) | Moments cache, reading, and manual interaction |
@@ -98,6 +101,9 @@ The full field list is in [`docs/设置说明.md`](docs/设置说明.md). Owner 
 | [`docs/维护手册.md`](docs/维护手册.md) | Recovery, logs, backup, and factory reset |
 | [`docs/架构总览.md`](docs/架构总览.md) | Kernel, bridge, launcher, and data flow |
 | [`docs/打包与签名.md`](docs/打包与签名.md) | Build, packaging, signing, and release steps |
+| [`docs/插件协议.md`](docs/插件协议.md) | whale-plugin/1 protocol and full host-capability table |
+| [`docs/插件作者入门.md`](docs/插件作者入门.md) | Step-by-step plugin author recipe (Node/Wasm/theme) |
+| [`docs/插件市场规范.md`](docs/插件市场规范.md) | Marketplace rules, index-v5 adaptation, signing |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | Full change history |
 
 ## Project structure
