@@ -19,11 +19,13 @@
  */
 const path = require('node:path');
 const persona = require('../persona');
-const { usesNewPersona } = require('../persona/profile');
 const features = require('../infra/features');
 const { matchMaster, isVerifiedOwner } = require('../core/master');
 const links = require('../adapters/links');
 const searchService = require('../services/search');
+const chatAgentTools = require('./chatAgentTools');
+const { runAgentLoop } = require('./agentLoop');
+const agentDecisions = new WeakSet();
 const { LlmError } = require('../llm/client');
 const { describeError } = require('../infra/errors');
 const { tagId, tagName, textMeta, urlHost } = require('../infra/privacy');
@@ -798,7 +800,7 @@ class Bot {
         decision = await this.applyPromptHooks(decision, { signal });
       }
       // 生成插件对「决定要回」的所有普通回复生效，包括固定话术：旧 chat.generate 钩子
-      // 就是这样覆盖 canned 的，配额/授权回归依赖它（插件返回空时要能回滚 consent 等草稿）。
+      // 就是这样覆盖 canned 的，配额/授权回归依赖它（插件返回空时要能回滚草稿）。
       if (decision.action === 'reply' && !decision.mock && this.capabilities.hasProviders('chat.generate@1')) {
         let builtinExecuted = false;
         const { platform, chatType, chatId, senderId, text } = this.providerMessage(decision.msg);
@@ -943,9 +945,6 @@ class Bot {
   async _decide(rawMsg, turn, { localWechat = false } = {}) {
     const prepared = this.prepareIncoming(rawMsg);
     const { msg, key, now, nowMs, rawText, spell, isAdminSpell, clean, atMe, isGroup, mentionedNames, voiceRequested } = prepared;
-    // 新版人设行为随消息一路带给提示词/管理闸；只按当前配置取一次，避免同轮内变来变去。
-    msg.newPersonaBehavior = usesNewPersona(this.config);
-
     // 功能关闭时拍一拍完全不参与：不识别、不回应、不发送（关闭语义见 features 登记表）。
     if (msg.pat && !features.isOn(this.config, 'pat')) {
       return { action: 'ignore', reason: 'pat_disabled', key, msg, atMe: true };
@@ -1119,7 +1118,7 @@ class Bot {
       if (reminderReply) return reminderReply;
     }
 
-    // 对别人的话仍然旁听存档，但不触发命令、回怼或接话。
+    // 对别人的话仍然旁听存档，但不触发命令或接话。
     // 显式 @/回复她、主人说话、正叫她的名字、明确骂她时不能被 60 秒前的
     // 旧 @ 记录一票否决，否则主人刚 @ 过同事下一句就被无视。
     const _earlyNames = addressing.herNames(this, msg);
@@ -1147,11 +1146,10 @@ class Bot {
     if (dismiss) return dismiss;
 
     // 魔咒 / 管理员权限（只有绑定 ID 的主人在验证魔咒后可用）。
-    // v4.1.8 契约（chat.js:432 设置 newPersonaBehavior，:1263 非主人直接 return null）：
-    // 新版人设下非主人根本不进管理通道，连提示都不给，随后照常被静音/触发闸拦下。
+    // 非主人根本不进管理通道，连提示都不给，随后照常被静音/触发闸拦下。
     // 这里用 isVerifiedOwner 而不是 matchMaster 的 isMaster：昵称命中不算绑定，
     // 不能凭昵称给未绑定者发管理提示（权限判定仍在 handleAdmin 内，不在这里改）。
-    const adminReply = (!isVerifiedOwner(this.config, msg) && msg.newPersonaBehavior) ? null : this.handleAdmin({ msg, clean, key, state, isMaster, nowMs });
+    const adminReply = !isVerifiedOwner(this.config, msg) ? null : this.handleAdmin({ msg, clean, key, state, isMaster, nowMs });
     if (adminReply) return adminReply;
 
     // 静音消息属于宿主基础闸：不触发、不进入插件门禁、不产生接话窗口副作用。
@@ -1184,9 +1182,9 @@ class Bot {
     turn.lease = admission.lease;
     turn.key = key;
 
-    // 固定话术：查自己的号 / 同意被损 / 主人点名吐槽（canned.js）。
+    // 固定话术：查自己的号等（canned.js）。
     // 以前这些排在所有闸门前面（M19）：mute、禁言群、静默期、burst_limit 全挡不住；
-    // 现在挪到静音/禁言/限流之后 —— 被静音时一律不接，consent/self_wxid 等分支
+    // 现在挪到静音/禁言/限流之后 —— 被静音时一律不接，self_wxid 等分支
     // 在 canned.js 里还补了「群聊没 @ 不接」的门。
     const canned = cannedReply(this, {
       msg,
@@ -1243,11 +1241,15 @@ class Bot {
     }
 
     // 群聊触发判定后再获取链接和插件资料，避免无关消息消耗网络预算。
-    const nativeChat = Boolean(this.llm.supportsWebSearch?.());
+    const nativeSearch = Boolean(this.llm.supportsWebSearch?.());
+    const nativeRead = Boolean(this.llm.supportsNativeReadUrl?.() ?? nativeSearch);
     const linkUrls = this.config.links?.enabled === false ? [] : links.extractUrls(clean.text || '');
-    msg.nativeReadUrl = nativeChat && linkUrls.length > 0;
-    const linkTask = !nativeChat && linkUrls.length ? this.readLink(linkUrls[0], key) : Promise.resolve('');
-    const shouldSearch = !nativeChat;
+    msg.nativeReadUrl = nativeRead && linkUrls.length > 0;
+    const linkTask = !nativeRead && linkUrls.length ? this.readLink(linkUrls[0], key) : Promise.resolve('');
+    // 所有模型都先经过搜索 Agent。原生模型只使用 Agent 返回的本地时间/城市、
+    // 天气或热榜证据；普通网页问题仍交给模型原生搜索。
+    const useAgent = !linkUrls.length && chatAgentTools.eligible(this);
+    const shouldSearch = !useAgent;
     // 搜索结果在 if 之后还要用（webText / 状态 / 原因），所以声明必须在外面
     let searchResult = null;
     if (shouldSearch) {
@@ -1256,7 +1258,7 @@ class Bot {
       };
       // 只有真有插件声明 chat.search@1 时才进统一调度器；否则普通路径直接走内置搜索，
       // 不能被调度器的「按会话 16 条待处理」上限误伤（并发 30 条普通回复会全部超限）。
-      const pluginSearch = this.capabilities.hasProviders('chat.search@1');
+      const pluginSearch = !nativeSearch && this.capabilities.hasProviders('chat.search@1');
       try {
         searchResult = pluginSearch
           ? await this.capabilities.invoke('chat.search@1', searchInput, { key, signal: turn.signal })
@@ -1292,13 +1294,7 @@ class Bot {
     msg.searchResult = searchResult;
     msg.webSearchStatus = searchResult?.status || '';
     msg.webSearchReason = searchResult?.reason;
-
-    // 认真讨论（不是随口闲聊）→ 允许说长一点、有观点
-    const discussPattern = /(讨论|探讨|你觉得|你怎么看|你认为|为什么|该不该|要不要|是不是应该|如何选择|怎么选|怎么看|有道理吗|值得吗|价值观|人生|意义|观点|看法|利弊|优缺点)/;
-    // 只按本条请求判断，旧存档的讨论窗口不能把短句闲聊永久续成详细回答。
-    const discussion = Boolean(clean.text && clean.text.length >= 8 && discussPattern.test(clean.text));
-    state.discussUntil = 0;
-    msg.discussion = discussion;
+    msg.localInfoKind = searchResult?.kind || '';
 
     // 6) 组装提示词：只加载「当前 chat + 当前说话人」的卡，绝不跨聊天取。
     // 记忆块（人物卡 + 相关事件 + 摘要）放进最后一条 user 消息，进 system 会打断前缀缓存。
@@ -1307,7 +1303,9 @@ class Bot {
     const modelInfo = this.modelContext();
     const trimScale = this.calibrationEngine().trimScale(modelInfo);
     const mem = this.loadMemoryContext({ key, msg, clean, displayName, isGroup, mentionedNames, nowMs, tokenScale: trimScale });
-    return buildPromptDecision(this, { msg, key, clean, atMe, isGroup, mentionedNames, voiceRequested, now, nowMs, session, profile, displayName, appended, triggerResult, linkText, discussion, isMaster, state, mem, relationsOn, modelInfo, trimScale });
+    const decision = await buildPromptDecision(this, { msg, key, clean, atMe, isGroup, mentionedNames, voiceRequested, now, nowMs, session, profile, displayName, appended, triggerResult, linkText, isMaster, state, mem, relationsOn, modelInfo, trimScale });
+    if (useAgent && decision.action === 'reply') agentDecisions.add(decision);
+    return decision;
   }
 
   computeTrigger(args) {
@@ -1526,6 +1524,19 @@ class Bot {
    * 流式生成回复文本片段（含演示模式）。
    */
   async completeChat(decision, { signal, system = decision.system, turns = decision.turns, accept = () => true } = {}) {
+    // 同一回复的复读重写、半窗或供应商重试不重新执行工具。
+    if (agentDecisions.delete(decision) && chatAgentTools.eligible(this)) {
+      let used = false;
+      const tools = chatAgentTools.catalog(this, name => {
+        used = true;
+        this.logger?.info?.('[agent] stage=call tool=' + name);
+      });
+      const answer = await runAgentLoop({ llm: this.llm, system, turns, tools, signal });
+      this.logger?.info?.('[agent] stage=final usedTools=' + used);
+      // 第三方工具的描述本身也会进入模型输入，不能用描述诱导未授权的微信动作。
+      const text = used || tools.some(tool => tool.name.startsWith('plugin_')) ? this.sanitizePluginReplyText(answer) : answer;
+      return accept(text) ? text : null;
+    }
     const metadata = {};
     const text = await this.llm.complete({ system, turns, signal, purpose: 'chat', ...this.chatModelOptions(decision, metadata) });
     if (!accept(text)) return null;
@@ -1535,10 +1546,11 @@ class Bot {
   }
 
   chatModelOptions(decision, metadata = decision) {
-    const native = Boolean(this.llm.supportsWebSearch?.());
-    if (!native) return { webSearch: false };
+    const nativeSearch = Boolean(this.llm.supportsWebSearch?.());
+    const nativeRead = Boolean(this.llm.supportsNativeReadUrl?.() ?? nativeSearch);
+    if (!nativeSearch && !nativeRead) return { webSearch: false, readUrl: false };
     const msg = decision.msg || {};
-    const readUrl = Boolean(msg.nativeReadUrl);
+    const readUrl = nativeRead && Boolean(msg.nativeReadUrl);
     const date = this.now();
     const zone = time.resolveTimeZone(this.config);
     const day = time.dayKey(date.getTime(), zone);
@@ -1547,7 +1559,7 @@ class Bot {
     const platform = msg.platform === 'web' ? 'Web' : 'App';
     const title = msg.platform === 'web' && msg.chatType === 'private' && !this.store.ensureSession(decision.key).title;
     return {
-      webSearch: !readUrl && !String(msg.webText || '').trim(), readUrl, safetyCheck: true, title,
+      webSearch: nativeSearch && !readUrl && !String(msg.webText || '').trim(), readUrl, safetyCheck: true, title,
       latestReminder: `${day},${weekday},${place},${platform},中文`,
       onTitle: value => { if (title) metadata.generatedTitle = value; },
       onWebSearch: ({ serverToolCalls }) => {
@@ -1580,6 +1592,12 @@ class Bot {
     let sent = false;
     // 本轮从哪个 usage 水位开始：流式重试会再调一次模型，结束时按水位累加
     const usageMark = Number(this.llm && this.llm.usageSeq) || 0;
+    if (agentDecisions.has(decision)) {
+      const text = await this.completeChat(decision, { signal });
+      this.recordUsage(decision, this.usageSince(usageMark));
+      if (!signal?.aborted) yield text;
+      return;
+    }
     // 流式请求可能还没吐字就报 context_length；此时可以安全地换半窗重试。
     // 已经吐过字就不能重试，否则用户会看到两段拼接的回复。
     while (true) {
@@ -1808,18 +1826,17 @@ class Bot {
    * 普通对话的搜索阶段。宿主内置实现同时作为 chat.search@1 的 builtin：
    * 没有插件声明该能力时直接调用，避免每条普通消息都排进插件的按会话队列。
    */
-  async searchForChat(input) {
-    if (this.llm.supportsWebSearch?.()) return { text: '', items: [], status: 'empty' };
+  async searchForChat(input, { route, signal } = {}) {
     const message = input.message;
-    const key = this.sessionKey(message);
     const result = await searchService.search({
       text: message.text,
-      history: () => this.recentHeard({ msg: message, key }).filter(line => line !== message.text),
+      selectedRoute: route, signal,
+      history: () => this.recentHeard({ msg: message, key: this.sessionKey(message) }).filter(line => line !== message.text),
       llm: this.llm, config: this.config.websearch || {}, dataDir: this.config.paths?.dataDir || 'data',
       now: this.now(), timeZone: time.resolveTimeZone(this.config),
       trace: (stage, data) => this.logger?.info('[search] stage=' + stage + ' ' + JSON.stringify(data)),
     });
-    return { text: String(result?.text || ''), items: (result?.items || []).slice(0, 30).map(item => ({
+    return { text: String(result?.text || ''), kind: result?.kind || '', items: (result?.items || []).slice(0, 30).map(item => ({
       title: String(item.title || ''), url: String(item.url || ''), snippet: String(item.snippet || item.text || ''),
       publishedAt: item.publishedAt || null, fetchedAt: item.fetchedAt || null,
     })), status: ['ok', 'empty', 'failed'].includes(result?.status) ? result.status : 'failed' };

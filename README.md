@@ -58,7 +58,7 @@ The optional mobile console is installed under `手机远程控制`. Follow its 
 | Moments | Reads the selected account's local cache; manual like, comment, and copy-draft |
 | Diary | Writes at most one Markdown entry per day to `data/diary/YYYY/MM-DD.md` |
 | Voice | Transcribes incoming voice (DeepSeek ASR or Alibaba Cloud); optional voice replies through BreezeBlue, MiniMax, or SiliconFlow |
-| Search | Native web search on official `deepseek-flash`; other models use optional DeepSeek/Zhihu search APIs with automatic local Bing/360 fallback; hot lists and link extraction |
+| Search | Model-driven search agent: official `deepseek-flash` uses native search, DeepSeek Pro follows the DeepSeek search API, Qwen 3.7/3.8/4.0 use Qwen server-side search, and other models use saved DS/Qwen search backends or local Bing/360 |
 | Group admin | Mute/unmute, switch model, change tone, clear memory, and low-battery good-night |
 | Diagnostics | Built-in logs, account checks, UIA self-test, and update checks |
 
@@ -86,6 +86,10 @@ Most settings live in the launcher's **Settings** page. Advanced users can edit 
 
 The full field list is in [`docs/设置说明.md`](docs/设置说明.md). Owner and admin rules are explained there as well.
 
+## Make a plugin with AI
+
+Use the official [whale-plugin-author skill](https://github.com/Banan1cee/whale-girl-plugins/tree/main/scripts/skills/whale-plugin-author) with a coding AI. The [download guide](docs/插件作者入门.md) contains a copyable prompt for installing the skill. The skill lives in the coding AI tool, not in Whale Girl.
+
 ## Documentation
 
 Current documentation is listed below. Superseded 4.0 plans and audit snapshots have been removed; use Git history for historical source and [CHANGELOG](docs/CHANGELOG.md) for release history.
@@ -101,9 +105,10 @@ Current documentation is listed below. Superseded 4.0 plans and audit snapshots 
 | [`docs/维护手册.md`](docs/维护手册.md) | Recovery, logs, backup, and factory reset |
 | [`docs/架构总览.md`](docs/架构总览.md) | Kernel, bridge, launcher, and data flow |
 | [`docs/打包与签名.md`](docs/打包与签名.md) | Build, packaging, signing, and release steps |
-| [`docs/插件协议.md`](docs/插件协议.md) | whale-plugin/1 protocol and full host-capability table |
-| [`docs/插件作者入门.md`](docs/插件作者入门.md) | Step-by-step plugin author recipe (Node/Wasm/theme) |
-| [`docs/插件市场规范.md`](docs/插件市场规范.md) | Marketplace rules, index-v5 adaptation, signing |
+| [`docs/插件作者入门.md`](docs/插件作者入门.md) | Download the official plugin-author skill for a coding AI |
+| [`docs/插件市场规范.md`](docs/插件市场规范.md) | Marketplace install, permissions, source checks, and risk |
+| [`docs/插件安全检测.md`](docs/插件安全检测.md) | What marketplace checks and traceability can prove |
+| [`docs/插件下载指南.md`](docs/插件下载指南.md) | Install, update, enable, and remove plugins |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | Full change history |
 
 ## Project structure
@@ -138,7 +143,6 @@ whale-girl/                        # repository layout; runtime data is never co
 ├─ installer/                      # Inno Setup (bundled compiler)
 ├─ scripts/                        # build and maintenance scripts
 ├─ assets/                         # persona presets and lexicons
-├─ examples/                       # bridge entry and media fallbacks
 ├─ docs/                           # documentation
 ├─ website/                        # static project site
 ├─ vendor/                         # pinned wechatauto source
@@ -177,12 +181,6 @@ Only download installers from **GitHub Releases**: <https://github.com/Banan1cee
 The Windows launcher and installer for the 4.2.0 preview passed SignPath test signing and installation checks. Production signing is pending. [GitHub Actions results](https://github.com/Banan1cee/whale_girl/actions/runs/45573742923)
 
 Current release builds are **not signed yet**, so Windows may show "Unknown publisher". Verify `SHA256SUMS.txt` from the release before installing. The signing policy is in [`docs/CODE_SIGNING_POLICY.md`](docs/CODE_SIGNING_POLICY.md); the privacy policy is in [`docs/PRIVACY.md`](docs/PRIVACY.md).
-
-## Articles
-
-- **我在微信里养了个 AI 群友：零焦点 UIA 收发、本地数据、可换人设** — how the bridge talks to WeChat without stealing focus, the UIA/WM_CHAR version traps, and the personas system.
-  - Zhihu: <https://zhuanlan.zhihu.com/p/2103852627175986683>
-  - Copy in this repo: [`docs/articles/wechat-ai-companion.md`](docs/articles/wechat-ai-companion.md)
 
 ## Star History
 

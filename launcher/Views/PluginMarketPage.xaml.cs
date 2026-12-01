@@ -1224,6 +1224,8 @@ namespace WhaleLauncher.Views
             CloseDetailReadme();
             SetDocumentsExpanded(false);
             DetailContent.Content = content;
+            // 换一页内容就从顶部看起：详情/设置页自己带滚动条，沿用上一页的偏移会像"打开就少了一截"。
+            DetailScroll.ScrollToTop();
             ListPanel.Visibility = Visibility.Collapsed;
             DetailPanel.Visibility = Visibility.Visible;
         }
@@ -1398,7 +1400,6 @@ namespace WhaleLauncher.Views
         private void OnRulesGuide(object sender, RoutedEventArgs e) => ShowGuide("PluginRulesGuide");
         private void OnSecurityGuide(object sender, RoutedEventArgs e) => ShowGuide("PluginSecurityGuide");
         private void OnAuthorGuide(object sender, RoutedEventArgs e) => ShowGuide("PluginAuthorGuide");
-        private void OnProtocolGuide(object sender, RoutedEventArgs e) => ShowGuide("PluginProtocolGuide");
 
 
         private void ShowGuide(string resource)

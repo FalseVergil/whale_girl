@@ -129,3 +129,20 @@ test('启动器桥接页改编码能真的写进 config.json（以前没有 sche
   assert.throws(() => applyConfigPatch(runtime, { wechat: { bgSend: { charMode: '乱码' } } }), /charMode/);
   cleanup();
 });
+
+test('桥接图片取图方式使用清晰缓存默认值，窗口截图可显式启用', (t) => {
+  const { runtime, configFile, cleanup } = makeRuntime();
+  t.after(cleanup);
+  assert.equal(runtime.config.wechat.imageFetchMode, 'clear');
+  const res = applyConfigPatch(runtime, { wechat: { imageFetchMode: 'window' } });
+  assert.deepEqual(res.changed, ['wechat.imageFetchMode']);
+  assert.equal(JSON.parse(fs.readFileSync(configFile, 'utf8')).wechat.imageFetchMode, 'window');
+  assert.throws(() => applyConfigPatch(runtime, { wechat: { imageFetchMode: 'invalid' } }), /imageFetchMode/);
+});
+
+test('已有的预览优先配置自动按本地清晰取图运行', (t) => {
+  const { runtime, cleanup } = makeRuntime({ wechat: { imageFetchMode: 'preview' } });
+  t.after(cleanup);
+  assert.equal(runtime.config.wechat.imageFetchMode, 'clear');
+  assert.deepEqual(validate(runtime.config), []);
+});

@@ -49,6 +49,9 @@ const FIELDS = {
   // 连续消息收集：私信和群聊共用安静窗口；群聊另有从首条开始的最大等待。
   'chat.messageSettleMs': { type: 'int', min: 0, max: 10000 },
   'chat.groupMaxBatchWaitMs': { type: 'int', min: 0, max: 60000 },
+  'agentTools.enabled': { type: 'bool' },
+  'agentTools.webSearch': { type: 'bool' },
+  'agentTools.plugins': { type: 'pluginIds' },
 
   // ---- 采样参数 ----
   'deepseek.temperature': { type: 'float', min: 0, max: 2 },
@@ -121,9 +124,6 @@ const FIELDS = {
   'websearch.api.enabled': { type: 'bool' },
   'websearch.api.followChat': { type: 'bool' },
   'websearch.zhihu.dailyLimit': { type: 'int', min: 0, max: 100000 },
-  // 语义路由（每句话先问一次模型「要不要联网」）：不配时只在像问句/命中事实词时才问；
-  // true 则每句都问（更准，每句多 ~2 秒）；false 则完全按关键词。
-  'websearch.semanticRoute': { type: 'bool' },
   // 环境块（提示词里的 <env>）：地点只到区，时区留空就用系统自己的。
   // 太长的地址一定是把门牌粘进来了，直接拒掉，别等到拼提示词时才截断。
   'env.location': { type: 'string', maxLen: 40, redactValue: true },
@@ -155,6 +155,7 @@ const FIELDS = {
 
   // ---- 微信桥接（bridge/engine.py 直接读这几个）----
   'wechat.backgroundSend': { type: 'bool' },
+  'wechat.imageFetchMode': { type: 'enum', values: ['clear', 'window'] },
   'wechat.keyboardFallback': { type: 'bool' },
   'wechat.whitelistOnly': { type: 'bool' },
   'wechat.accountGuard': { type: 'bool' },
@@ -217,6 +218,11 @@ function shownValue(value, spec) {
 
 /** 校验单个值；返回错误文字，或 null 表示通过。 */
 function checkValue(value, spec) {
+  if (spec.type === 'pluginIds') {
+    return Array.isArray(value) && value.length <= 32 && new Set(value).size === value.length
+      && value.every(id => typeof id === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(id))
+      ? null : '请填最多 32 个不重复的插件 ID，一行一个';
+  }
   if (spec.type === 'bool') {
     // 老配置里有写成字符串的 "false"；只要值本身合法就放行
     if (parseBoolean(value) !== undefined) return null;

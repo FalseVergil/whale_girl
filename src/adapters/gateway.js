@@ -152,6 +152,7 @@ class Gateway {
       lastSeen: 0, uia: null, rest: false, listener: null, ffmpeg: null,
       // 多账号：桥接当前用的是哪个号、窗口认没认出来
       account: '', accountWxid: '', accountNick: '', accountOk: null, accountWhy: '', accountGuard: true,
+      wechatPid: null, bridgeElevated: null,
       // 微信主窗现场（可见 / 最小化 / 托盘 / 句柄失效）：诊断包和自检都要它
       window: '',
     };
@@ -172,6 +173,9 @@ class Gateway {
       accountOk: typeof info.account_ok === 'boolean' ? info.account_ok : this.bridge.accountOk,
       accountWhy: String(info.account_why || this.bridge.accountWhy || ''),
       accountGuard: typeof info.account_guard === 'boolean' ? info.account_guard : this.bridge.accountGuard,
+      wechatPid: info.account_ok === true && Number.isInteger(info.wechat_pid)
+        && info.wechat_pid > 0 && info.wechat_pid <= 0x7fffffff ? info.wechat_pid : null,
+      bridgeElevated: typeof info.bridge_elevated === 'boolean' ? info.bridge_elevated : null,
       window: String(info.window || this.bridge.window || ''),
     };
     return { ok: true, online: true, serverTime: now };
@@ -360,7 +364,7 @@ class Gateway {
     };
     const lines = this.options.sendBubbles && Array.isArray(bubbles) && bubbles.length > 1 ? bubbles : [text];
     if (!this.options.outboundUrl) {
-      // 本地桥接（examples/wechatauto_bridge.py）模式下，回复是通过这个 HTTP 响应交还给桥接、
+      // 本地桥接（bridge/__main__.py）模式下，回复是通过这个 HTTP 响应交还给桥接、
       // 由桥接用 UIA 发出去的 —— 没配 outboundUrl 属于正常。以前这里一律打 WARN「只打印在控制台」，
       // 害得用户以为没发出去（实际发了，或者根本没开桥接）。
       if (local) {
@@ -444,6 +448,8 @@ class Gateway {
         accountWhy: this.bridge.accountWhy,
         accountGuard: this.bridge.accountGuard,
         accountStale: !online,
+        wechatPid: online ? this.bridge.wechatPid : null,
+        bridgeElevated: online ? this.bridge.bridgeElevated : null,
         window: online ? this.bridge.window : '',
       },
       ...this.stats,

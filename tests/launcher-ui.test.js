@@ -41,7 +41,7 @@ test('统一提示、确认、输入和文本弹层不创建独立窗口', () =>
   }
   assert.match(readLauncher('AppFilePicker.cs'), /确认覆盖/);
   const picker = readLauncher('AppFilePicker.cs');
-  assert.match(picker, /if \(!save\) name\.Clear\(\)/);
+  assert.match(picker, /if \(!save && !folder\) name\.Clear\(\)/);
   assert.match(picker, /path\.PreviewKeyDown/);
   assert.match(picker, /Directory\.Exists\(file\)/);
   assert.match(dialog, /DockPanel\.SetDock\(header, Dock\.Top\)/);
@@ -233,7 +233,7 @@ test('实现开关唯一收纳到设置高级组，已有专页能力不再重�
   assert.doesNotMatch(settings, /Path = "features\.(stickers|plugins|javascriptPlugins)"/);
 });
 
-test('所有人设可编辑和打包分享，新版开关默认打开，说明默认折叠', () => {
+test('所有人设可编辑和打包分享，不再显示新旧版行为开关', () => {
   const xaml = readLauncher('Views/PersonaPage.xaml');
   const code = readLauncher('Views/PersonaPage.xaml.cs');
   const dialog = readLauncher('AppDialog.cs');
@@ -248,9 +248,8 @@ test('所有人设可编辑和打包分享，新版开关默认打开，说明�
   assert.match(code, /\/api\/persona\/preset\/rename/, '改名要走预设重命名接口');
   assert.match(code, /\/api\/persona\/preset\/delete/, '删除要走预设删除接口');
   assert.doesNotMatch(code, /_locked|ApplyPersonaEditState/);
-  assert.match(xaml, /x:Name="ChkNewBehavior"[^>]*IsChecked="True"/);
-  assert.match(xaml, /小贴士 · 新旧版区别" IsExpanded="False"/);
-  assert.match(code, /newBehavior = ChkNewBehavior\.IsChecked == true/);
+  assert.doesNotMatch(xaml, /ChkNewBehavior|小贴士 · 新旧版区别|新版人设行为/);
+  assert.doesNotMatch(code, /ChkNewBehavior|newBehavior/);
   assert.match(xaml, /Content="打包分享".*Click="OnExportPersona"/);
   assert.match(xaml, /Content="仅分享提示词".*Click="OnExportPrompt"/);
   assert.match(code, /OnExportPrompt[\s\S]*ExportPersonaAsync\(true\)/);
@@ -341,6 +340,16 @@ test('诊断页内置 UIA 自检与数据维护，不用再开 bat', () => {
   assert.match(tool, /--json/, 'memory-tool list 要支持 --json');
 });
 
+test('诊断页检查微信和桥接的权限，独立检查微信 UIA', () => {
+  const code = readLauncher('Views/DiagPage.xaml.cs');
+  assert.doesNotMatch(code, /AddCheck\("管理员权限", admin/);
+  assert.match(code, /AddCheck\("微信桥接权限", permissionOk, permissionDetail\)/);
+  assert.match(code, /WechatPermission\.ReadWechatElevation\(boundWechatPid\)/);
+  assert.match(code, /s\.BrOnline \? s\.BrElevated : launcherElevated/);
+  assert.match(code, /null => \("ℹ", "Muted"\)/);
+  assert.match(code, /AddCheck\("UIA 可用", s\.BrUia,/);
+});
+
 test('卡片不再把 DropShadowEffect 挂在内容上，避免竖线/糊字', () => {
   const start = appXaml.indexOf('<Style TargetType="Border" x:Key="Card">');
   assert.ok(start >= 0, '找不到 Card 样式');
@@ -378,8 +387,12 @@ test('所有文本输入框共用一套 TextBox 模板，聚焦加粗边框不�
 test('时间输入统一走 TimeField：日记用 Clock，搭话用 Ranges，设置页能改全局时区', () => {
   const field = readLauncher('TimeField.cs');
   assert.ok(field.includes('TryNormalizeClock') && field.includes('TryNormalizeRanges'), 'TimeField 缺少统一解析入口');
-  assert.match(field, /24:00/, '时间段结束点应该支持 24:00');
-  assert.match(field, /Replace\('：', ':'\)/, '24:00 的全角冒号也应规范化');
+  // 解析核心放在 WPF-free 的 PluginSettingFormats 里（插件设置面板保存时要按同一套规则归一化），
+  // TimeField 现在只做转发；24:00 与全角冒号的规则跟着实现走，两处不能各写一份。
+  const formats = readLauncher('PluginSettingFormat.cs');
+  assert.match(field, /PluginSettingFormats\.TryNormalizeClock/, 'TimeField 应该复用共享解析');
+  assert.match(formats, /24:00/, '时间段结束点应该支持 24:00');
+  assert.match(formats, /Replace\('：', ':'\)/, '24:00 的全角冒号也应规范化');
   const xaml = readLauncher('Views/ReminderPage.xaml');
   assert.match(xaml, /<ui:TimeField[^>]*x:Name="TxtDiaryTime"[^>]*Mode="Clock"/, '日记时间没用 TimeField(Clock)');
   assert.match(xaml, /<ui:TimeField[^>]*x:Name="TxtCareWindows"[^>]*Mode="Ranges"/, '搭话时间段没用 TimeField(Ranges)');
@@ -387,6 +400,16 @@ test('时间输入统一走 TimeField：日记用 Clock，搭话用 Ranges，设
   assert.ok(code.includes('TxtDiaryTime.TryRead') && code.includes('TxtCareWindows.TryRead'), '保存时应该走 TimeField.TryRead');
   const settings = readLauncher('Views/SettingsPage.xaml.cs');
   assert.ok(settings.includes('Path = "env.timezone"'), '设置页缺少全局时区');
+});
+
+test('微信桥接页可选择图片取图方式并自动保存', () => {
+  const xaml = readLauncher('Views/BridgePage.xaml');
+  const code = readLauncher('Views/BridgePage.xaml.cs');
+  assert.match(xaml, /SelectionChanged="OnImageFetchChanged"/);
+  assert.match(xaml, /本地清晰取图（默认）" Tag="clear"/);
+  assert.match(xaml, /允许窗口截图（实验性）" Tag="window"/);
+  assert.match(code, /\["imageFetchMode"\] = mode/);
+  assert.match(code, /JsonRead\.Str\(wx, "imageFetchMode"\) == "window" \? "window" : "clear"/);
 });
 
 test('表情包前台发送提示与文字发送模式分别标明', () => {
